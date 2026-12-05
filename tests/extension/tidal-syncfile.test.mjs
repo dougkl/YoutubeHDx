@@ -235,3 +235,96 @@ describe('bridge: parts', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(posted.find((m) => m.__yhdx === 'tidal-match').sync.segments)), segs);
   });
 });
+
+describe('page: your sync stays forever (until "Forget my sync")', () => {
+  beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] }));
+  afterEach(() => mock.timers.reset());
+  const OTHER = { id: '99', title: 'Harvest Moon (Remaster)', version: null, seconds: 300, artists: ['Neil Young'] };
+
+  function syncedByYou() {
+    const page = watch();
+    page.sendTidalMatch('vid1', TRACK, { sync: SYNC });
+    page.sendAudioStatus('playing', { trackId: TRACK.id, quality: 'LOSSLESS' });
+    page.syncButton().click();
+    page.chooseMenu('TIDAL sound is late: play it 0.1 s earlier');
+    return page;
+  }
+
+  test('a nudge locks the sync to the TIDAL version it was made for', () => {
+    const page = syncedByYou();
+    const pr = page.savedPrefs.vid1;
+    assert.equal(pr.audioOffset, -7.9);
+    assert.equal(pr.syncLock.id, TRACK.id);
+  });
+
+  test('a newer sync-file measurement does not touch it', () => {
+    const page = watch(syncedByYou().savedPrefs.vid1);
+    page.sendTidalMatch('vid1', TRACK, { sync: { offset: -7.6, scale: 1, stamp: '49651283:-7.6:1' } });
+    assert.ok(Math.abs(audioMsgs(page, 'load')[0].at - (42 * 0.999 - 7.9)) < 1e-6);
+    assert.equal(page.savedPrefs.vid1?.audioOffset ?? -7.9, -7.9);
+  });
+
+  test('another TIDAL version found later: your version still plays', () => {
+    const page = watch(syncedByYou().savedPrefs.vid1);
+    page.sendTidalMatch('vid1', OTHER);
+    assert.equal(audioMsgs(page, 'load')[0].trackId, TRACK.id);
+    const page2 = watch(syncedByYou().savedPrefs.vid1);
+    page2.sendTidalMatch('vid1', null, { reason: 'not found' });
+    assert.equal(audioMsgs(page2, 'load')[0].trackId, TRACK.id, 'even when TIDAL search finds nothing that day');
+  });
+
+  test('a sync from before this version (not what the sync file gave) is yours: kept and locked', () => {
+    const page = watch({ audioOffset: -6.2, audioScale: 0.999, syncStamp: SYNC.stamp });
+    page.sendTidalMatch('vid1', TRACK, { sync: { offset: -7.6, scale: 1, stamp: 'newer:-7.6:1' } });
+    assert.equal(page.savedPrefs.vid1.audioOffset, -6.2);
+    assert.equal(page.savedPrefs.vid1.syncLock.id, TRACK.id);
+  });
+
+  test('YouTube\'s sound and back to TIDAL keeps your sync', () => {
+    const page = syncedByYou();
+    page.syncButton().click();
+    page.chooseMenu("Use YouTube's sound for this video");
+    page.syncButton().click();
+    page.chooseMenu("Use TIDAL's sound for this video");
+    assert.equal(page.savedPrefs.vid1.audioOffset, -7.9);
+  });
+
+  test('Forget my sync (menu or Sync window): back to automatic', () => {
+    const page = syncedByYou();
+    page.syncButton().click();
+    page.chooseMenu(page.menuItems().find((x) => x.startsWith('Forget my sync for this video')));
+    assert.equal(page.savedPrefs.vid1.syncLock, undefined);
+    assert.equal(page.savedPrefs.vid1.audioOffset, undefined);
+    assert.match(page.toastText(), /forgotten/);
+    page.sendTidalMatch('vid1', TRACK, { sync: SYNC });
+    assert.equal(page.savedPrefs.vid1.audioOffset, -8, 'the measurement again');
+
+    const page2 = syncedByYou();
+    page2.inPlayer('yhdx-hq')[0].click();
+    page2.fireMessage({ __yhdx: 'tidal-sync', cmd: 'forget' });
+    assert.equal(page2.savedPrefs.vid1.syncLock, undefined);
+  });
+
+  test('cancel in the Sync window puts back the lock you had (none)', () => {
+    const page = watch();
+    page.sendTidalMatch('vid1', TRACK, { sync: SYNC });
+    page.sendAudioStatus('playing', { trackId: TRACK.id, quality: 'LOSSLESS' });
+    page.inPlayer('yhdx-hq')[0].click();
+    page.fireMessage({ __yhdx: 'tidal-sync', cmd: 'nudge', delta: 1 });
+    assert.ok(page.savedPrefs.vid1.syncLock);
+    page.fireMessage({ __yhdx: 'tidal-sync', cmd: 'cancel' });
+    assert.equal(page.savedPrefs.vid1.syncLock, undefined);
+    assert.equal(page.savedPrefs.vid1.audioOffset, -8);
+  });
+});
+
+describe('bridge: your sync lock', () => {
+  test('kept with the video; junk dropped', async () => {
+    const local = {};
+    const posted = await runBridge({}, { local });
+    await posted.receive({ __yhdx: 'prefs-save', videoId: 'vid1abcdefg', prefs: { audioOffset: -7.9, syncLock: { id: '49651283', title: 'Maria', artist: 'Blondie', seconds: 290, via: 'api', evil: 1 } } });
+    assert.equal(JSON.stringify(local['prefs:vid1abcdefg'].syncLock), JSON.stringify({ id: '49651283', title: 'Maria', artist: 'Blondie', seconds: 290, via: 'api' }));
+    await posted.receive({ __yhdx: 'prefs-save', videoId: 'vid2abcdefg', prefs: { syncLock: { id: 'x<script>' } } });
+    assert.equal(local['prefs:vid2abcdefg']?.syncLock, undefined);
+  });
+});

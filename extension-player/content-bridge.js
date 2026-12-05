@@ -87,6 +87,12 @@
       out.pickedTrack = { id: String(t.id), title: String(t.title || '').slice(0, 200), artist: String(t.artist || '').slice(0, 200),
                           seconds: Math.max(0, Math.round(Number(t.seconds) || 0)) };
     }
+    // Your own sync, locked to the TIDAL version it was made for (kept until you choose "Forget my sync").
+    const l = p?.syncLock;
+    if (l && /^\d{1,15}$/.test(String(l.id))) {
+      out.syncLock = { id: String(l.id), title: String(l.title || '').slice(0, 200), artist: String(l.artist || '').slice(0, 200),
+                       seconds: Math.max(0, Math.round(Number(l.seconds) || 0)), via: l.via === 'web' ? 'web' : 'api' };
+    }
     const rejectedTracks = (Array.isArray(p?.rejectedTracks) ? p.rejectedTracks : []).map(String).filter((x) => /^\d{1,15}$/.test(x)).slice(0, 20);
     if (rejectedTracks.length) out.rejectedTracks = rejectedTracks;
     return out;

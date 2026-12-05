@@ -385,7 +385,7 @@ describe('TIDAL audio for music videos', () => {
     assert.equal(page.savedPrefs.vid1?.pickedTrack, undefined);
   });
 
-  test('TIDAL says the song is unavailable: YouTube\'s sound, your choice naming it dropped, one more look for another version', () => {
+  test('TIDAL says your synced song is unavailable: YouTube\'s sound, your sync kept (Forget my sync to find another)', () => {
     const page = watch();
     page.sendTidalMatch('vid1', null, { reason: 'song not found on TIDAL' });
     page.syncButton().click();
@@ -396,12 +396,26 @@ describe('TIDAL audio for music videos', () => {
     const asks = () => page.posted.filter((m) => m.__yhdx === 'tidal-match-request').length;
     const before = asks();
     page.sendAudioStatus('unavailable', { trackId: '777' });
-    assert.equal(page.savedPrefs.vid1.pickedTrack, undefined, 'your pick is dropped');
+    assert.equal(page.savedPrefs.vid1.pickedTrack.id, '777', 'your pick stays');
+    assert.equal(page.savedPrefs.vid1.syncLock.id, '777');
     assert.equal(audioMsgs(page, 'stop').length, 1);
+    assert.match(page.inPlayer('yhdx-hq')[0].textContent, /can't play your synced version/);
+    advance(1600);
+    assert.equal(asks(), before, 'no other version behind your back');
+    assert.equal(page.player.video.muted, false);
+    page.syncButton().click();
+    assert.ok(page.menuItems().some((x) => x.startsWith('Forget my sync for this video')));
+  });
+
+  test('TIDAL says a version it found is unavailable: YouTube\'s sound, one more look for another version', () => {
+    const page = watch();
+    page.sendTidalMatch('vid1', TRACK);
+    const asks = () => page.posted.filter((m) => m.__yhdx === 'tidal-match-request').length;
+    const before = asks();
+    page.sendAudioStatus('unavailable', { trackId: TRACK.id });
     assert.match(page.inPlayer('yhdx-hq')[0].textContent, /can't play this version/);
     advance(1600);
     assert.equal(asks(), before + 1, 'looks once more');
-    assert.equal(page.player.video.muted, false);
     page.sendAudioStatus('unavailable', { trackId: '778' });
     advance(1600);
     assert.equal(asks(), before + 1, 'only once');

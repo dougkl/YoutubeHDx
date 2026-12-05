@@ -27,6 +27,7 @@
   $('both').addEventListener('change', (e) => send('both', { on: e.target.checked }));
   $('done').addEventListener('click', () => { closing = true; send('done').then(() => window.close()); });
   $('cancel').addEventListener('click', () => { closing = true; send('cancel').then(() => window.close()); });
+  $('forget').addEventListener('click', () => { closing = true; send('forget').then(() => window.close()); });
   $('youtube').addEventListener('click', () => { closing = true; send('youtube').then(() => window.close()); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowLeft') nudge(e.shiftKey ? 1 : 0.1);

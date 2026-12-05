@@ -217,7 +217,7 @@
   const hasPrefs = () => {
     const pr = state.prefs || {};
     return Boolean(pr.off || pr.rejectYoutube || pr.rejectedLyrics?.length || pr.offset ||
-                   pr.audio || pr.audioOffset || pr.rejectedTracks?.length);
+                   pr.audio || pr.audioOffset || pr.rejectedTracks?.length || pr.syncLock);
   };
 
   function setCurrent(value) {
@@ -427,9 +427,15 @@
     }
     // You chose TIDAL's version anyway for this video (lengths differ a little; you sync it with the ⇄ menu).
     if (!data.track && data.nearest && state.prefs?.audio === 'tidal' && settings?.tidalAudio) data = { ...data, track: data.nearest, via: 'web', chosen: true };
-    // The published sync file measured this video: its offset and speed, once per measurement (a nudge you make
-    // after it stays until a newer measurement comes).
-    if (!picked && data.track && data.sync && state.prefs && state.prefs.syncStamp !== data.sync.stamp) {
+    // A sync you made yourself stays forever, on the TIDAL version you made it for (until "Forget my sync").
+    if (!state.prefs?.syncLock && state.prefs && madeByYou(state.prefs) && data.track) lockSyncTo(data.track, data.via);
+    const lock = state.prefs?.syncLock;
+    if (lock && !picked && settings?.tidalAudio && String(data.track?.id ?? '') !== lock.id) {
+      data = { ...data, track: { id: lock.id, title: lock.title, artists: lock.artist ? [lock.artist] : [], seconds: lock.seconds },
+               via: lock.via === 'web' ? 'web' : null, keepYoutube: false };
+    }
+    // The published sync file measured this video: its offset and speed, once per measurement. Never over your own sync.
+    if (!picked && !lock && data.track && data.sync && state.prefs && state.prefs.syncStamp !== data.sync.stamp) {
       if (Array.isArray(data.sync.segments)) {
         // An edited video: where each part is in TIDAL's song. audioOffset is then your nudge on top (none yet).
         state.prefs.audioSegments = data.sync.segments;
@@ -501,6 +507,15 @@
         // and the Player looks once more (TIDAL often has the same recording on another album).
         const id = String(data.trackId ?? audio.track?.id ?? '');
         const prefs = state.prefs || {};
+        if (prefs.syncLock?.id === id) {
+          // Your synced version: kept (TIDAL may have it back later); YouTube's sound meanwhile.
+          audioStop();
+          audio.status = 'none';
+          audio.noteFor = null;
+          showAudioNote("it can't play your synced version right now · ⇄ Forget my sync to find another");
+          updateSyncButton();
+          break;
+        }
         let changed = false;
         if (prefs.pickedTrack && String(prefs.pickedTrack.id) === id) { delete prefs.pickedTrack; changed = true; }
         if (prefs.audio === 'tidal' && audio.chosen) { delete prefs.audio; delete prefs.audioOffset; changed = true; }
@@ -629,7 +644,7 @@
 
   function openSync() {
     if (!audio.track) return;
-    if (!audio.syncing) audio.syncFrom = Number(state.prefs?.audioOffset) || 0;
+    if (!audio.syncing) { audio.syncFrom = Number(state.prefs?.audioOffset) || 0; audio.lockFrom = state.prefs?.syncLock ?? null; }
     audio.syncing = true;
     audio.listenBoth = false; // TIDAL only: the arrows shift it and you hear the result ("Hear both" is there if you want it)
     sendClock();
@@ -659,10 +674,12 @@
       case 'done': endSync(false); toast(`TIDAL timing kept: ${fmtOffset()}`); break;
       case 'cancel':
         (state.prefs ||= {}).audioOffset = audio.syncFrom ?? 0;
+        if (audio.lockFrom) state.prefs.syncLock = audio.lockFrom; else delete state.prefs.syncLock;
         savePrefs();
         endSync(false);
         break;
       case 'youtube': endSync(false); useYoutubeAudio(); break;
+      case 'forget': endSync(true); forgetSync(); break;
       default: break;
     }
   }
@@ -868,6 +885,7 @@
       if (audio.chosen) items.push(["TIDAL sound is early: play it 1 s later", () => nudgeAudio(-1)]);
       if (!audio.chosen) items.push(['Not the same recording: try another TIDAL track', rejectTrack]);
       items.push([audio.chosen ? "Keep YouTube's sound for this video (as before)" : "Use YouTube's sound for this video", useYoutubeAudio]);
+      if (state.prefs?.syncLock) items.push([`Forget my sync for this video (${fmtOffset()}; back to automatic)`, forgetSync]);
       return items;
     }
     // Not playing TIDAL: you can always give the Player the song you found yourself in your TIDAL tab.
@@ -893,6 +911,7 @@
     } else if (state.prefs?.audio === 'youtube' && settings?.tidalAudio) {
       items.push(["Use TIDAL's sound for this video", useTidalAudio]);
     }
+    if (state.prefs?.syncLock && settings?.tidalAudio) items.push([`Forget my sync for this video (${fmtOffset()}; back to automatic)`, forgetSync]);
     return items;
   }
 
@@ -917,6 +936,7 @@
     prefs.pickedTrack = { id: t.id, title: t.title, artist: t.artist, seconds: t.seconds };
     prefs.audioOffset = offset;
     delete prefs.audioScale; delete prefs.syncStamp; delete prefs.audioSegments; // your own pick: no measured speed
+    prefs.syncLock = lockOf({ id: t.id, title: t.title, artists: t.artist ? [t.artist] : [], seconds: t.seconds }, 'web');
     if (prefs.audio === 'youtube') delete prefs.audio;
     savePrefs();
     toast(`TIDAL for this video: ${t.artist ? `${t.artist} – ` : ''}${t.title}${offset ? ` (${fmtOffset()})` : ''}`);
@@ -949,6 +969,7 @@
     prefs.audio = 'tidal';
     prefs.audioOffset = offset;
     delete prefs.audioScale; delete prefs.syncStamp; delete prefs.audioSegments;
+    if (audio.nearest) prefs.syncLock = lockOf(audio.nearest, 'web');
     savePrefs();
     audio.requested = null;
     audio.status = 'idle';
@@ -958,6 +979,7 @@
   function nudgeAudio(delta, quiet = false) {
     const prefs = (state.prefs ||= {});
     prefs.audioOffset = Math.max(-600, Math.min(600, Math.round(((Number(prefs.audioOffset) || 0) + delta) * 100) / 100));
+    if (audio.track && (!prefs.syncLock || prefs.syncLock.id !== String(audio.track.id))) prefs.syncLock = lockOf(audio.track, audio.via);
     savePrefs();
     sendClock();
     if (!quiet) toast(`TIDAL timing: ${fmtOffset()}`);
@@ -967,10 +989,44 @@
     const prefs = (state.prefs ||= {});
     if (audio.track) prefs.rejectedTracks = [...new Set([...(prefs.rejectedTracks || []), String(audio.track.id)])];
     prefs.audioOffset = 0;
+    delete prefs.syncLock; delete prefs.audioScale; delete prefs.audioSegments; delete prefs.syncStamp;
     savePrefs();
     audioStop();
     audio.requested = null;
     toast('Looking for another TIDAL recording…');
+    requestAudio(getPlayer());
+  }
+
+  // ---------- Your sync stays ----------
+  // Once you sync a song (arrows, the Sync window, "use TIDAL anyway", your TIDAL tab's song), that sync and the TIDAL
+  // version it was made for are kept for this video for good: no new match or sync-file measurement changes them.
+  // Only "Forget my sync" (or "Not the same recording", or resetting the video) lets the Player choose again.
+  function lockOf(track, via) {
+    return { id: String(track.id), title: String(track.title || '').slice(0, 200),
+             artist: String(track.artists?.[0] ?? track.artist ?? '').slice(0, 200),
+             seconds: Math.max(0, Math.round(Number(track.seconds) || 0)), via: via === 'web' ? 'web' : 'api' };
+  }
+  function lockSyncTo(track, via) { state.prefs.syncLock = lockOf(track, via); savePrefs(); }
+  // A sync from before this version: your own if it isn't what the sync file gave (its stamp holds that offset).
+  function madeByYou(pr) {
+    if (pr.pickedTrack) return false; // already pinned by its own rule
+    const off = Number(pr.audioOffset) || 0;
+    if (pr.audio === 'tidal') return true;
+    if (!pr.syncStamp) return off !== 0;
+    if (Array.isArray(pr.audioSegments)) return off !== 0;
+    const fileOff = Number(String(pr.syncStamp).split(':')[1]);
+    return Number.isFinite(fileOff) && Math.abs(fileOff - off) > 0.005;
+  }
+
+  function forgetSync() {
+    const prefs = (state.prefs ||= {});
+    for (const k of ['syncLock', 'audioOffset', 'audioScale', 'audioSegments', 'syncStamp', 'pickedTrack']) delete prefs[k];
+    if (prefs.audio === 'tidal') delete prefs.audio;
+    savePrefs();
+    toast('Your sync for this video is forgotten: TIDAL is found and synced automatically again');
+    if (audio.track) audioStop();
+    audio.requested = null;
+    audio.status = 'idle';
     requestAudio(getPlayer());
   }
 
@@ -983,7 +1039,7 @@
   }
 
   function useTidalAudio() {
-    if (state.prefs) { delete state.prefs.audio; state.prefs.audioOffset = 0; }
+    if (state.prefs) { delete state.prefs.audio; if (!state.prefs.syncLock) state.prefs.audioOffset = 0; }
     savePrefs();
     audio.requested = null;
     audio.status = 'idle';
