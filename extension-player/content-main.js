@@ -154,13 +154,23 @@
     renderLyrics();
   }
 
+  // Lyrics follow the sound you hear. With TIDAL's sound on, that's TIDAL's song: the lyrics run on its position (the
+  // video time with your TIDAL sync applied), so syncing TIDAL syncs them too; their own nudge for TIDAL is kept
+  // apart from the one for YouTube's sound.
+  const tidalHeard = () => audio.status === 'on' && !!audio.track;
+  function lyricsClock(p) {
+    const v = Number(p.getCurrentTime?.()) || 0;
+    if (tidalHeard()) return { t: atFor(v), offset: Number(state.prefs?.tidalLyricsOffset) || 0 };
+    return { t: v, offset: Number(state.prefs?.offset) || 0 }; // your "earlier / later" nudge for this video
+  }
+  const lyricsOffsetKey = () => (tidalHeard() ? 'tidalLyricsOffset' : 'offset');
+
   function renderLyrics() {
     const p = getPlayer();
     if (!lyrics.cues || !p || p.getVideoData?.()?.video_id !== lyrics.videoId) { stopLyrics(); return; }
     // Never on top of an ad or of YouTube's own captions (e.g. if the user turns CC on by hand).
     const ownCaptions = document.querySelector('.ytp-caption-segment:not(.yhdx-lyrics)');
-    const t = Number(p.getCurrentTime?.()) || 0;
-    const offset = Number(state.prefs?.offset) || 0; // user's "earlier / later" nudge for this video
+    const { t, offset } = lyricsClock(p);
     const cue = p.classList.contains('ad-showing') || ownCaptions
       ? null : lyrics.cues.find((c) => t >= c.start + offset && t < c.end + offset);
     const text = cue?.text ?? '';
@@ -216,7 +226,7 @@
 
   const hasPrefs = () => {
     const pr = state.prefs || {};
-    return Boolean(pr.off || pr.rejectYoutube || pr.rejectedLyrics?.length || pr.offset ||
+    return Boolean(pr.off || pr.rejectYoutube || pr.rejectedLyrics?.length || pr.offset || pr.tidalLyricsOffset ||
                    pr.audio || pr.audioOffset || pr.rejectedTracks?.length || pr.syncLock);
   };
 
@@ -283,7 +293,7 @@
   }
 
   function describeCurrent() {
-    const offset = Number(state.prefs?.offset) || 0;
+    const offset = Number(state.prefs?.[lyricsOffsetKey()]) || 0;
     if (state.prefs?.off) return 'Subtitles are off for this video';
     if (current?.kind === 'youtube') return `Showing: ${current.label}`;
     if (current?.kind === 'lyrics') {
@@ -322,6 +332,7 @@
     } else if (current?.kind === 'lyrics') {
       if (current.id) prefs.rejectedLyrics = [...new Set([...(prefs.rejectedLyrics || []), current.id])];
       prefs.offset = 0;
+      delete prefs.tidalLyricsOffset;
       stopLyrics();
     }
     setCurrent(null);
@@ -333,9 +344,10 @@
 
   function nudgeLyrics(delta) {
     const prefs = (state.prefs ||= {});
-    prefs.offset = Math.round(((Number(prefs.offset) || 0) + delta) * 10) / 10;
+    const k = lyricsOffsetKey();
+    prefs[k] = Math.round(((Number(prefs[k]) || 0) + delta) * 10) / 10;
     savePrefs();
-    toast(`Lyrics timing: ${prefs.offset > 0 ? '+' : ''}${prefs.offset.toFixed(1)} s`);
+    toast(`Lyrics timing${k === 'offset' ? '' : ' (with TIDAL)'}: ${prefs[k] > 0 ? '+' : ''}${prefs[k].toFixed(1)} s`);
   }
 
   function subtitlesOffForVideo() {

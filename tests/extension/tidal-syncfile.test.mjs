@@ -328,3 +328,37 @@ describe('bridge: your sync lock', () => {
     assert.equal(local['prefs:vid2abcdefg']?.syncLock, undefined);
   });
 });
+
+describe('page: lyrics follow TIDAL\'s sync', () => {
+  beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] }));
+  afterEach(() => mock.timers.reset());
+  // video 42 s = TIDAL 42 x 0.999 - 8 = 33.96 s
+  const CUES = [{ start: 33, end: 35, text: 'tidal line' }, { start: 41, end: 43, text: 'video line' }];
+  const shown = (page) => { advance(250); const w = page.lyricsWindow(); return w && w.style.display !== 'none' ? w.children[0].textContent : ''; };
+
+  test('YouTube\'s sound: the video\'s time; TIDAL\'s sound: TIDAL\'s position, and a TIDAL nudge moves the lyrics too', () => {
+    const page = watch();
+    page.sendLyrics('vid1', CUES, { id: 'l1', source: 'LRCLIB' });
+    assert.equal(shown(page), 'video line');
+    page.sendTidalMatch('vid1', TRACK, { sync: SYNC });
+    page.sendAudioStatus('playing', { trackId: TRACK.id, quality: 'LOSSLESS' });
+    assert.equal(shown(page), 'tidal line');
+    page.syncButton().click();
+    page.chooseMenu('TIDAL sound is late: play it 0.1 s earlier'); // -7.9: TIDAL 34.06
+    assert.equal(shown(page), 'tidal line');
+    for (let i = 0; i < 10; i++) { page.syncButton().click(); page.chooseMenu('TIDAL sound is late: play it 0.1 s earlier'); } // TIDAL 35.06
+    assert.equal(shown(page), '', 'the lyrics moved with your TIDAL sync');
+  });
+
+  test('the lyrics nudge while TIDAL plays is kept apart from the one for YouTube\'s sound', () => {
+    const page = watch({ offset: 2 });
+    page.sendLyrics('vid1', CUES, { id: 'l1', source: 'LRCLIB' });
+    page.sendTidalMatch('vid1', TRACK, { sync: SYNC });
+    page.sendAudioStatus('playing', { trackId: TRACK.id, quality: 'LOSSLESS' });
+    assert.equal(shown(page), 'tidal line', 'the video-sound nudge is not used with TIDAL');
+    page.syncButton().click();
+    page.chooseMenu('Show lyrics 0.5 s later');
+    assert.equal(page.savedPrefs.vid1.tidalLyricsOffset, 0.5);
+    assert.equal(page.savedPrefs.vid1.offset, 2);
+  });
+});

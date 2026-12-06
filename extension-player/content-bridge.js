@@ -70,6 +70,8 @@
     if (rejected.length) out.rejectedLyrics = rejected;
     const offset = Math.max(-30, Math.min(30, Number(p?.offset) || 0));
     if (offset) out.offset = offset;
+    const tidalLyricsOffset = Math.max(-30, Math.min(30, Number(p?.tidalLyricsOffset) || 0)); // lyrics nudge while TIDAL plays
+    if (tidalLyricsOffset) out.tidalLyricsOffset = tidalLyricsOffset;
     // TIDAL audio: 'youtube' = keep YouTube's sound for this video; offset = TIDAL earlier (-) / later (+);
     // rejectedTracks = TIDAL tracks you said are not the same recording.
     if (p?.audio === 'youtube' || p?.audio === 'tidal') out.audio = p.audio; // 'tidal': TIDAL's nearest version anyway
