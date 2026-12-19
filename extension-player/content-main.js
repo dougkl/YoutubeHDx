@@ -551,6 +551,23 @@
         }
         break;
       case 'preview':
+        if (audio.via !== 'web' && audio.track) {
+          // TIDAL gave this app only a preview of the song: your TIDAL tab plays it in full (remembered for next time).
+          const p = getPlayer();
+          const vd = p?.getVideoData?.() || {};
+          window.postMessage({ __yhdx: 'tidal-prefer-web', videoId: audio.videoId, trackId: audio.track.id, title: vd.title || '' }, location.origin);
+          window.postMessage({ __yhdx: 'tidal-audio', cmd: 'stop' }, location.origin); // the preview player first
+          audio.via = 'web';
+          audio.status = 'loading';
+          const track = audio.track;
+          setTimeout(() => {
+            if (audio.track !== track || audio.via !== 'web' || audio.status !== 'loading') return;
+            const pl = getPlayer();
+            window.postMessage({ __yhdx: 'tidal-audio', cmd: 'load', trackId: track.id, via: 'web', title: vd.title || '',
+                                 at: atFor(Number(pl?.getCurrentTime?.()) || 0) }, location.origin);
+          }, 400);
+          break;
+        }
         audioStop(); // rare now (checked before muting): this song keeps YouTube's sound
         audio.status = 'preview';
         showAudioNote('only a 30-second preview of this song');
@@ -930,13 +947,22 @@
   // You found the song yourself in your TIDAL tab (and maybe synced it by ear): the Player takes it over where it is,
   // and remembers it (and that sync) for this video.
   function pickFromTidalTab() {
-    window.postMessage({ __yhdx: 'tidal-pick-request', title: getPlayer()?.getVideoData?.()?.title || '' }, location.origin);
+    const vd = getPlayer()?.getVideoData?.() || {};
+    // Chosen again right after "another song is in your TIDAL tab": you mean it (a cover, say).
+    const anyway = !!audio.otherSongAt && Date.now() - audio.otherSongAt < 60000;
+    window.postMessage({ __yhdx: 'tidal-pick-request', title: vd.title || '', author: vd.author || '', anyway }, location.origin);
   }
 
   function onTidalPick(d) {
     const p = getPlayer();
     const t = d.track;
     if (!t || !p) { toast('Play the song in your TIDAL tab first, then choose this again'); return; }
+    if (d.otherSong) {
+      audio.otherSongAt = Date.now();
+      toast(`Your TIDAL tab is playing ${t.artist ? `${t.artist} – ` : ''}${t.title}, not this song. Play this song there first (or choose again within a minute to use it anyway)`);
+      return;
+    }
+    audio.otherSongAt = 0;
     const prefs = (state.prefs ||= {});
     // Where TIDAL is now vs. the video: that's your sync (if both are playing).
     const v = videoElement(p);

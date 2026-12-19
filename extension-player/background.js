@@ -709,6 +709,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       Promise.all([chrome.storage.local.get({ tidalAuth: null }), tidalClientId()]).then(([s, clientId]) =>
         sendResponse({ signedIn: !!s.tidalAuth?.refresh, clientId, redirectUri: chrome.identity.getRedirectURL('tidal') }));
       return true;
+    case 'tidal-prefer-web': {
+      // TIDAL gave this app only a preview of a song it had found: your TIDAL tab plays it in full, from now on.
+      if (sender.tab?.id == null || !/^[\w-]{6,20}$/.test(String(msg.videoId)) || !/^\d{1,15}$/.test(String(msg.trackId))) return false;
+      const key = `tidal:${msg.videoId}`;
+      chrome.storage.local.get({ [key]: null }).then(({ [key]: hit }) => {
+        if (hit?.result?.track && String(hit.result.track.id) === String(msg.trackId) && hit.result.via !== 'web') {
+          chrome.storage.local.set({ [key]: { ...hit, result: { ...hit.result, via: 'web' } } });
+        }
+      });
+      tidalLog({ video: String(msg.title || ''), videoId: String(msg.videoId), step: 'player', outcome: 'only a preview here: playing it in your TIDAL tab instead', track: `[${msg.trackId}]` });
+      return false;
+    }
     case 'tidal-match':
       tidalMatch(msg).then(sendResponse, (e) => {
         tidalLog({ video: String(msg.title || ''), videoId: String(msg.videoId || ''), step: 'match', outcome: 'error', detail: String(e?.message || e) });
@@ -758,6 +770,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         let id = await webTab();
         if (id == null) id = (await chrome.tabs.query({ url: ['https://tidal.com/*', 'https://listen.tidal.com/*'] }).catch(() => []))[0]?.id ?? null;
         const now = id == null ? null : await chrome.tabs.sendMessage(id, { target: 'tidal-web', cmd: 'which' }).catch(() => null);
+        if (now?.id && !msg.anyway && !yhdxPickLooksRight(msg.title, msg.author, now)) {
+          // Another song is in your TIDAL tab (often the last video's): not this one unless you choose it again.
+          tidalLog({ video: String(msg.title || ''), step: 'match', outcome: 'not used: your TIDAL tab is playing another song', track: `${now.artist} – ${now.title} [${now.id}]` });
+          sendResponse({ ...now, otherSong: true });
+          return;
+        }
         if (now?.id) {
           await sessionSet({ tidalWebTab: id });
           trackTitles.set(String(now.id), String(msg.title || ''));

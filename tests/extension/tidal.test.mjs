@@ -170,3 +170,23 @@ describe('sign-in', () => {
     assert.match(url, /redirect_uri=https%3A%2F%2Fabc\.chromiumapp\.org%2Ftidal/);
   });
 });
+
+describe('"Use the song in my TIDAL tab": is it this video\'s song?', () => {
+  const T = loadTidal();
+  const ok = (title, author, artist, song) => T.yhdxPickLooksRight(title, author, { artist, title: song });
+  test('another song (the last video\'s) is not', () => {
+    assert.equal(ok("Avril Lavigne - I'm With You (Official Video)", 'Avril Lavigne', 'Aerosmith', 'Hole In My Soul'), false);
+    assert.equal(ok('Lenka - The Show (Official Video)', 'Lenka', 'Natalie Imbruglia', 'Torn'), false);
+    assert.equal(ok('Lenka - The Show', 'Lenka', 'Lenka', 'Trouble Is a Friend'), false, 'same artist, other song');
+  });
+  test('the same song is, however it is written (versions, remasters, covers)', () => {
+    assert.equal(ok("Avril Lavigne - I'm With You (Official Video)", '', 'Avril Lavigne', "I'm with You"), true);
+    assert.equal(ok('Blondie - Maria (Official Video)', '', 'Blondie', 'Maria (Remastered 2019)'), true);
+    assert.equal(ok('Erasure - Take A Chance On Me (Official Video Remastered HD)', '', 'Erasure', 'Take a Chance on Me'), true);
+    assert.equal(ok('Peter Schilling - Major Tom', '', 'Peter Schilling', 'Major Tom (Völlig Losgelöst)'), true);
+    assert.equal(ok('Mike Posner - I Took A Pill In Ibiza (Seeb Remix)', '', 'Mike Posner', 'I Took A Pill In Ibiza - Seeb Remix'), true);
+  });
+  test('can\'t tell: allowed', () => {
+    assert.equal(ok('', '', 'Aerosmith', 'Dream On'), true);
+  });
+});

@@ -195,10 +195,11 @@
     else if (e.data.__yhdx === 'tidal-focus') send({ type: 'tidal-focus' });
     else if (e.data.__yhdx === 'tidal-sync-open') send({ type: 'tidal-sync-open' });
     else if (e.data.__yhdx === 'error') reportError(e.data.message, e.data.stack, 'player script'); // from the Player's script on the page
+    else if (e.data.__yhdx === 'tidal-prefer-web') send({ type: 'tidal-prefer-web', videoId: String(e.data.videoId || ''), trackId: String(e.data.trackId || ''), title: String(e.data.title || '').slice(0, 300) });
     else if (e.data.__yhdx === 'tidal-pick-request') {
-      send({ type: 'tidal-pick', title: String(e.data.title || '').slice(0, 300) }).then((now) => {
+      send({ type: 'tidal-pick', title: String(e.data.title || '').slice(0, 300), author: String(e.data.author || '').slice(0, 200), anyway: !!e.data.anyway }).then((now) => {
         const ok = now && /^\d{1,15}$/.test(String(now.id));
-        window.postMessage({ __yhdx: 'tidal-pick', track: ok ? { id: String(now.id), title: String(now.title || ''), artist: String(now.artist || ''),
+        window.postMessage({ __yhdx: 'tidal-pick', otherSong: !!now?.otherSong, track: ok ? { id: String(now.id), title: String(now.title || ''), artist: String(now.artist || ''),
           seconds: Number(now.seconds) || 0, at: Number(now.at) || 0, playing: !!now.playing, sentAt: Number(now.sentAt) || 0 } : null }, location.origin);
       });
     }

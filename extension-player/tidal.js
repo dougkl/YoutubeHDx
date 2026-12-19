@@ -136,6 +136,16 @@ function yhdxTidalSameSong(video, track) {
   });
 }
 
+/** "Use the song in my TIDAL tab": is the song playing there this video's song (by its name)? True when it can't
+ * tell (no song name in the video title). The artist alone isn't enough: another song by the same artist is wrong. */
+function yhdxPickLooksRight(videoTitle, author, now) {
+  const v = yhdxSongParse(videoTitle, author);
+  const t = yhdxSongNorm(now?.title);
+  if (!v.track || !t) return true;
+  if (v.track === t || v.track.includes(t) || t.includes(v.track) || yhdxSimilarity(v.track, t) >= 0.75) return true;
+  return ` ${yhdxSongNorm(v.raw)} `.includes(` ${t} `); // the song's name somewhere in the title
+}
+
 /** The same recording at the same length (best: Hi-Res / lossless, then closest length) or null. */
 function yhdxTidalPick(video, videoSeconds, tracks) {
   let best = null;

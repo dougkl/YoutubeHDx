@@ -249,18 +249,58 @@ describe('TIDAL audio for music videos', () => {
     assert.equal(page.inPlayer('yhdx-hq').length, 1);
   });
 
-  test('TIDAL turns out to give only a preview while loading: back to YouTube sound for that song only', () => {
+  test('TIDAL gives the Player only a preview of a song it found: your TIDAL tab plays it in full (remembered)', () => {
     const page = watch();
     page.sendTidalMatch('vid1', TRACK);
     page.sendAudioStatus('loaded', { trackId: TRACK.id });
     page.sendAudioStatus('preview', { trackId: TRACK.id });
+    const prefer = page.posted.filter((m) => m.__yhdx === 'tidal-prefer-web');
+    assert.equal(prefer.length, 1);
+    assert.equal(prefer[0].trackId, TRACK.id);
+    assert.equal(prefer[0].videoId, 'vid1');
+    assert.equal(audioMsgs(page, 'stop').length, 1, 'the preview player stops first');
+    assert.equal(audioMsgs(page, 'load').length, 1);
+    advance(450);
+    const loads = audioMsgs(page, 'load');
+    assert.equal(loads.length, 2);
+    assert.equal(loads[1].via, 'web');
+    assert.equal(loads[1].trackId, TRACK.id);
+    assert.equal(page.player.video.muted, false, 'YouTube\'s sound until TIDAL plays');
+    page.sendAudioStatus('playing', { trackId: TRACK.id, quality: 'LOSSLESS' });
+    assert.match(page.inPlayer('yhdx-hq')[0].textContent, /TIDAL/);
+  });
+
+  test('your TIDAL tab too gives only a preview: back to YouTube sound for that song only', () => {
+    const page = watch();
+    page.sendTidalMatch('vid1', TRACK, { via: 'web' });
+    page.sendAudioStatus('preview', { trackId: TRACK.id });
     assert.equal(page.player.video.muted, false);
     assert.equal(page.toastText(), undefined);
     assert.match(page.inPlayer('yhdx-hq')[0].textContent, /only a 30-second preview/);
+    advance(450);
+    assert.equal(audioMsgs(page, 'load').length, 1, 'no retry');
     page.player.videoId = 'vid2';
     page.fireWindow('yt-navigate-finish');
     advance(1500);
     assert.equal(page.posted.filter((m) => m.__yhdx === 'tidal-match-request').length, 2);
+  });
+
+  test('"Use the song in my TIDAL tab" while another song is there: not used; choosing again within a minute means it', () => {
+    const page = watch();
+    page.sendTidalMatch('vid1', null, { reason: 'not found' });
+    page.syncButton().click();
+    page.chooseMenu('Use the song in my TIDAL tab for this video (keeps your sync)');
+    assert.equal(page.posted.filter((m) => m.__yhdx === 'tidal-pick-request').at(-1).anyway, false);
+    const other = { id: '265098377', title: 'Hole In My Soul', artist: 'Aerosmith', seconds: 370, at: 40, playing: true, sentAt: Date.now() };
+    page.fireMessage({ __yhdx: 'tidal-pick', otherSong: true, track: other });
+    assert.match(page.toastText(), /Your TIDAL tab is playing Aerosmith – Hole In My Soul, not this song/);
+    assert.equal(page.savedPrefs.vid1?.pickedTrack, undefined);
+    advance(20000);
+    page.syncButton().click();
+    page.chooseMenu('Use the song in my TIDAL tab for this video (keeps your sync)');
+    assert.equal(page.posted.filter((m) => m.__yhdx === 'tidal-pick-request').at(-1).anyway, true);
+    page.fireMessage({ __yhdx: 'tidal-pick', track: other });
+    assert.equal(page.savedPrefs.vid1.pickedTrack.id, '265098377');
   });
 
   test('no same-length recording on TIDAL: says so in the corner once', () => {
@@ -783,6 +823,29 @@ describe('service worker: TIDAL', () => {
     await new Promise((res) => setTimeout(res, 20));
     assert.match(bg.local.tidalLog[0].outcome, /you chose the song in your TIDAL tab/);
     assert.equal(bg.local.tidalLog[0].video, 'Peter Schilling - Major Tom');
+  });
+
+  test('"Use the song in my TIDAL tab" with another song there (the last video\'s): says so; "anyway" takes it', async () => {
+    const bg = loadPlayerBackground({ fetchFn: fetchFn([]) });
+    bg.tabs.open.push({ id: 70, url: 'https://tidal.com/album/1', windowId: 1 });
+    bg.tabs.answer[70] = (m) => (m.cmd === 'which' ? { id: '265098377', title: 'Hole In My Soul', artist: 'Aerosmith', seconds: 370, at: 12, playing: true, sentAt: 1 } : undefined);
+    const r = await bg.send({ type: 'tidal-pick', title: "Avril Lavigne - I'm With You (Official Video)", author: 'Avril Lavigne' }, { tab: { id: 5 } });
+    assert.equal(r.otherSong, true);
+    await new Promise((res) => setTimeout(res, 20));
+    assert.match(bg.local.tidalLog[0].outcome, /another song/);
+    const r2 = await bg.send({ type: 'tidal-pick', title: "Avril Lavigne - I'm With You (Official Video)", author: 'Avril Lavigne', anyway: true }, { tab: { id: 5 } });
+    assert.equal(r2.otherSong, undefined);
+    assert.equal(r2.id, '265098377');
+  });
+
+  test('a song found for the Player that turns out preview-only: remembered as your TIDAL tab\'s', async () => {
+    const bg = loadPlayerBackground({ fetchFn: fetchFn([]) });
+    bg.local['tidal:vidAvril01'] = { at: Date.now(), ttl: 1e10, rules: 4, result: { track: { id: '33713334', title: "I'm with You", artists: ['Avril Lavigne'] } } };
+    await bg.send({ type: 'tidal-prefer-web', videoId: 'vidAvril01', trackId: '33713334', title: "Avril Lavigne - I'm With You" }, { tab: { id: 5 } });
+    await new Promise((res) => setTimeout(res, 20));
+    assert.equal(bg.local['tidal:vidAvril01'].result.via, 'web');
+    await bg.send({ type: 'tidal-prefer-web', videoId: 'vidOther001', trackId: '1' }, { tab: { id: 5 } });
+    await bg.send({ type: 'tidal-prefer-web', videoId: 'x', trackId: '1' }, { tab: { id: 5 } });
   });
 
   test('the Sync window: a small popup, where you left it last time, one at a time; it talks to the video\'s tab only', async () => {
