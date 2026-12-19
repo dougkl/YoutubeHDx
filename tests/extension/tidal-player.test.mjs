@@ -285,6 +285,19 @@ describe('TIDAL audio for music videos', () => {
     assert.equal(page.posted.filter((m) => m.__yhdx === 'tidal-match-request').length, 2);
   });
 
+  test('"Use the song in my TIDAL tab" while another song is there, and TIDAL has this song a few seconds off: that one', () => {
+    const page = watch();
+    const near = { id: '34453999', title: 'Barcelona', artists: ['Freddie Mercury'], seconds: 265 };
+    page.sendTidalMatch('vid1', null, { reason: 'no same-length recording on TIDAL', nearest: near });
+    page.syncButton().click();
+    page.chooseMenu('Use the song in my TIDAL tab for this video (keeps your sync)');
+    page.fireMessage({ __yhdx: 'tidal-pick', otherSong: true, track: { id: '34453543', title: 'Who Needs Love Like That', artist: 'Erasure', seconds: 300, at: 15, playing: true, sentAt: Date.now() } });
+    assert.match(page.toastText(), /Your TIDAL tab had another song; using TIDAL's Freddie Mercury – Barcelona instead/);
+    assert.equal(page.savedPrefs.vid1.audio, 'tidal');
+    assert.equal(page.savedPrefs.vid1.syncLock.id, '34453999');
+    assert.equal(page.savedPrefs.vid1.pickedTrack, undefined);
+  });
+
   test('"Use the song in my TIDAL tab" while another song is there: not used; choosing again within a minute means it', () => {
     const page = watch();
     page.sendTidalMatch('vid1', null, { reason: 'not found' });

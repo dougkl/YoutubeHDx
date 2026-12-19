@@ -957,6 +957,13 @@
     const p = getPlayer();
     const t = d.track;
     if (!t || !p) { toast('Play the song in your TIDAL tab first, then choose this again'); return; }
+    if (d.otherSong && audio.nearest && audio.status !== 'on') {
+      // TIDAL has this video's song, just a few seconds off in length: that, not the other song in your TIDAL tab.
+      const n = audio.nearest;
+      toast(`Your TIDAL tab had another song; using TIDAL's ${n.artists?.[0] ? `${n.artists[0]} – ` : ''}${n.title} instead · ⇄ to sync it`);
+      useTidalAnyway(0);
+      return;
+    }
     if (d.otherSong) {
       audio.otherSongAt = Date.now();
       toast(`Your TIDAL tab is playing ${t.artist ? `${t.artist} – ` : ''}${t.title}, not this song. Play this song there first (or choose again within a minute to use it anyway)`);
