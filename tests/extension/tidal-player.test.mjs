@@ -495,7 +495,7 @@ describe('TIDAL audio for music videos', () => {
     page.sendTidalMatch('vid1', TRACK);
     page.sendAudioStatus('need-click', { trackId: TRACK.id });
     const note = page.inPlayer('yhdx-click')[0];
-    assert.match(note.textContent, /didn't start by itself/);
+    assert.match(note.textContent, /didn't start, even after reloading it/);
     note.click();
     assert.equal(page.posted.filter((m) => m.__yhdx === 'tidal-focus').length, 1);
     advance(8000);
@@ -1014,7 +1014,8 @@ describe('service worker: TIDAL', () => {
       await flush();
       assert.equal(bg.sentToTabs.filter(([id, m]) => id === 5 && m.status === 'need-click').length, 0, 'nothing to ask you');
       const outcomes = bg.local.tidalLog.map((e) => e.outcome);
-      assert.ok(outcomes.includes('TIDAL is stuck (Pause, nothing loaded): reloading its tab and starting again'));
+      assert.ok(outcomes.includes('TIDAL is stuck (Pause, nothing loaded)'));
+      assert.ok(outcomes.includes("TIDAL didn't start: reloading the TIDAL page (1 of 3)"));
       assert.ok(outcomes.includes('started TIDAL for you: pressed the song in TIDAL'));
       assert.ok(outcomes.includes('playing'));
     } finally {
@@ -1022,11 +1023,11 @@ describe('service worker: TIDAL', () => {
     }
   });
 
-  test('TIDAL still silent while shown: the log gets what the TIDAL tab shows, and the song\'s title', async () => {
+  test('TIDAL still silent: the TIDAL page is reloaded 3 times, then you\'re asked; the log gets what the tab shows', async () => {
     mock.timers.enable({ apis: ['setTimeout'] });
     try {
       const bg = loadPlayerBackground({ fetchFn: fetchFn([]) });
-      const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+      const flush = async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); };
       bg.tabs.open.push({ id: 5, url: 'https://www.youtube.com/watch?v=x', windowId: 1, active: true });
       await bg.send({ type: 'tidal-audio', cmd: 'load', trackId: '1', at: 0, via: 'web', title: 'Ramones - Pet Sematary' }, { tab: { id: 5 } });
       await flush();
@@ -1036,19 +1037,28 @@ describe('service worker: TIDAL', () => {
       await flush();
       mock.timers.tick(1000);
       await flush();
-      mock.timers.tick(10000); // TIDAL gets up to 10 s on screen
+      for (let i = 1; i <= 3; i++) {
+        mock.timers.tick(10000); // TIDAL gets up to 10 s to sound
+        await flush();
+        assert.equal(bg.tabs.reloaded.length, i, `reload ${i}`);
+        assert.equal(bg.sentToTabs.filter(([id, m]) => id === 5 && m.status === 'need-click').length, 0, 'not asking you yet');
+        await bg.send({ type: 'tidal-web-status', status: 'need-click', trackId: '1', detail: 'reloaded' }, { tab: { id: web }, url: 'https://tidal.com/track/1' });
+        await flush();
+      }
+      mock.timers.tick(10000);
       await flush();
+      assert.equal(bg.tabs.reloaded.length, 3, 'only 3 reloads');
       assert.equal(bg.sentToTabs.filter(([id, m]) => id === web && m.cmd === 'diag').length, 1);
       await bg.send({ type: 'tidal-web-status', status: 'diag', trackId: '1', detail: 'tab visible focused, bar: Play; TIDAL says: Playing on another device' }, { tab: { id: web } });
-      mock.timers.tick(10000); // then the video says TIDAL didn't start
-      await flush();
-      mock.timers.tick(1000);
-      await flush();
+      for (let i = 0; i < 5; i++) { mock.timers.tick(1000); await flush(); }
       const log = bg.local.tidalLog;
-      assert.ok(log.some((e) => e.outcome === "started TIDAL for you: pressed the song in TIDAL"), 'what it pressed');
+      assert.equal(log.filter((e) => e.outcome === 'started TIDAL for you: pressed the song in TIDAL').length, 4, 'pressed 4 times');
+      assert.ok(log.some((e) => e.outcome === "TIDAL didn't start: reloading the TIDAL page (3 of 3)"));
+      assert.ok(log.some((e) => e.outcome === "TIDAL still didn't start after 3 reloads of its page: asking you"));
       assert.ok(log.some((e) => /showed the TIDAL tab to start it.*still silent/.test(e.outcome)));
       assert.ok(log.some((e) => e.outcome === 'diag' && /another device/.test(e.detail) && e.video === 'Ramones - Pet Sematary'));
       assert.equal(bg.sentToTabs.filter(([id, m]) => id === 5 && m.status === 'diag').length, 0, 'not sent to the video');
+      assert.equal(bg.sentToTabs.filter(([id, m]) => id === 5 && m.status === 'need-click').length, 1, 'now you are asked');
       const ask = log.find((e) => e.outcome === 'need-click');
       assert.match(ask.detail, /tab hidden, bar: Pause/);
     } finally {

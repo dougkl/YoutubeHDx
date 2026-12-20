@@ -868,7 +868,7 @@
     const el = document.createElement('div');
     el.className = 'yhdx-hq yhdx-note yhdx-click';
     el.setAttribute('role', 'button');
-    el.textContent = "♪ TIDAL didn't start by itself · YouTube's sound (click to open the TIDAL tab)";
+    el.textContent = "♪ TIDAL didn't start, even after reloading it · YouTube's sound · click here, then refresh the TIDAL tab (F5) and press Play";
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       openTidalTab();

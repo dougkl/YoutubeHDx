@@ -288,9 +288,19 @@
       return;
     }
     if (m.paused) {
-      if (!m.seeking && Math.abs(m.currentTime - target) > 0.35) m.currentTime = Math.max(0, target);
+      // The first start of a song is from its beginning, as TIDAL starts songs (jumping into a song TIDAL hasn't
+      // loaded yet can leave it stuck); it goes to the video's place once it plays, still silent.
+      if (c.started && !m.seeking && Math.abs(m.currentTime - target) > 0.35) m.currentTime = Math.max(0, target);
       if (!c.reported && c.vol == null) { c.vol = m.volume || 1; keepVolume(c.vol); m.volume = 0; } // silent until the crossfade
       setPlaying(true, m);
+      return;
+    }
+    c.started = true;
+    if (!c.reported && !c.audible && Math.abs(m.currentTime - target) > 0.35) {
+      // Playing from the beginning: silent, and to the video's place once TIDAL has the song loaded.
+      if (c.vol == null) { c.vol = m.volume || 1; keepVolume(c.vol); }
+      if (!fading) m.volume = 0;
+      if (!m.seeking && m.readyState >= 3) m.currentTime = Math.max(0, target);
       return;
     }
     if (!c.reported) {

@@ -562,6 +562,7 @@ const PEEK_MAX_MS = 10000;   // at most this long in front, waiting for TIDAL to
 
 // Reload the TIDAL tab (a clean TIDAL player) and wait until it has our song on its page again (its "need-click").
 const RELOAD_WAIT_MS = 15000;
+const WEB_START_RELOADS = 3; // reloads of the TIDAL page when a song won't start, before the Player asks you
 let reloadWaiter = null;
 function reloadWebTab(tabId) {
   return new Promise((resolve) => {
@@ -832,36 +833,40 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const webId = sender.tab.id;
             const title = trackTitles.get(String(m.trackId)) || '';
             const log = (outcome, detail) => tidalLog({ video: title, step: 'player', outcome, track: `[${m.trackId}]`, ...(detail ? { detail } : {}) });
-            // Press Play as you would; TIDAL stuck (Pause, nothing loaded) -> reload its tab and press again.
+            // Press Play as you would. TIDAL doesn't start (silent, stuck on Pause with nothing loaded, or the song not on
+            // its page): reload the TIDAL page and press again, up to 3 times; then it's yours to do (the note asks you).
             const startIt = async (soundMs) => {
-              for (let attempt = 1; attempt <= 2; attempt++) {
+              for (let attempt = 0; attempt <= WEB_START_RELOADS; attempt++) {
+                if (attempt > 0) {
+                  log(`TIDAL didn't start: reloading the TIDAL page (${attempt} of ${WEB_START_RELOADS})`);
+                  if (!(await reloadWebTab(webId, m.trackId))) { log('the TIDAL tab did not come back after the reload'); continue; }
+                }
                 const how = await autoStartWebTab(webId, m.trackId);
                 if (PRESSED[how]) {
                   log(`started TIDAL for you: ${PRESSED[how]}`);
                   if (await waitForSound(key, soundMs)) return true;
-                  if (attempt === 2) return false;
-                  if ((await autoStartWebTab(webId, m.trackId, true)) !== 'stuck') return false;
-                  log('TIDAL is stuck (Pause, nothing loaded): reloading its tab and starting again');
                 } else if (how === 'stuck') {
-                  log('TIDAL is stuck (Pause, nothing loaded): reloading its tab and starting again');
+                  log('TIDAL is stuck (Pause, nothing loaded)');
+                } else if (how === 'no-access') {
+                  log("couldn't press Play in the TIDAL tab (Chrome refused the Player access to the tab)");
+                  return false; // a reload doesn't change that
                 } else {
-                  log(`couldn't press Play in the TIDAL tab (${how === 'none' ? "the song isn't on its page" : how === 'no-access' ? 'Chrome refused the Player access to the tab' : how})`);
-                  return false;
+                  log(`couldn't press Play in the TIDAL tab (${how === 'none' ? "the song isn't on its page" : how})`);
                 }
-                if (!(await reloadWebTab(webId, m.trackId))) { log('the TIDAL tab did not come back after the reload'); return false; }
               }
+              log(`TIDAL still didn't start after ${WEB_START_RELOADS} reloads of its page: asking you`);
               return false;
             };
             clearTimeout(autoStart.timer);
             autoStart.waiting = key;
             if (webPlayed.has(webId)) {
-              autoStart.timer = setTimeout(forward, AUTO_START_WAIT_MS + RELOAD_WAIT_MS);
+              autoStart.timer = setTimeout(forward, (AUTO_START_WAIT_MS + RELOAD_WAIT_MS) * (WEB_START_RELOADS + 1) + 5000);
               if (!(await startIt(AUTO_START_WAIT_MS))) { clearTimeout(autoStart.timer); if (autoStart.waiting === key) { autoStart.waiting = null; forward(); } }
               return;
             }
             // A TIDAL tab that hasn't played since it loaded: Chrome starts its sound only while it's on screen. Show it,
             // press Play while it's in front, and go back to the video once TIDAL sounds.
-            autoStart.timer = setTimeout(forward, PEEK_MAX_MS * 2 + RELOAD_WAIT_MS + 5000);
+            autoStart.timer = setTimeout(forward, PEEK_SETTLE_MS + (PEEK_MAX_MS + RELOAD_WAIT_MS) * (WEB_START_RELOADS + 1) + 5000);
             let ok = false;
             const shown = await peekWebTab(webId, tab, async () => {
               // On screen, a song TIDAL was already starting goes on by itself: give it a moment before pressing Play.
